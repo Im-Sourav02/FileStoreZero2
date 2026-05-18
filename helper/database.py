@@ -11,7 +11,7 @@ class MongoDB:
             instance.db = instance.client[db_name]
             instance.user_data = instance.db["users"]
             instance.channel_data = instance.db["channels"]
-            instance.premium_users = instance.db['pros']
+            instance.channel_data = instance.db["channels"]
             instance.fsub_status = instance.db['fsub_status']  # New collection for fsub status tracking
             instance.request_sub = instance.db['request_sub']  # New collection for join request tracking
             cls._instances[(uri, db_name)] = instance
@@ -51,53 +51,6 @@ class MongoDB:
             {"_id": 1}
         )
         return doc is not None
-
-    # ✅ PRO FEATURES
-
-    async def add_pro(self, user_id: int, expiry_date: datetime = None):
-        try:
-            await self.premium_users.update_one(
-                {'_id': user_id},
-                {'$set': {'expiry_date': expiry_date}},
-                upsert=True
-            )
-            return True
-        except Exception as e:
-            print(f"Failed to add premium user: {e}")
-            return False
-
-    async def remove_pro(self, user_id: int):
-        try:
-            await self.premium_users.delete_one({'_id': user_id})
-            return True
-        except Exception as e:
-            print(f"Failed to remove premium user: {e}")
-            return False
-
-    async def is_pro(self, user_id: int):
-        doc = await self.premium_users.find_one({'_id': user_id})
-        if not doc:
-            return False
-        if 'expiry_date' not in doc:
-            return True  # Legacy premium users without expiry date
-        if doc['expiry_date'] is None:
-            return True  # Permanent premium users
-        return doc['expiry_date'] > datetime.now()
-
-    async def get_pros_list(self):
-        current_time = datetime.now()
-        cursor = self.premium_users.find({
-            '$or': [
-                {'expiry_date': None},  # Permanent premium users
-                {'expiry_date': {'$exists': False}},  # Legacy premium users
-                {'expiry_date': {'$gt': current_time}}  # Active premium users
-            ]
-        })
-        return [doc['_id'] async for doc in cursor]
-        
-    async def get_expiry_date(self, user_id: int) -> datetime:
-        doc = await self.premium_users.find_one({'_id': user_id})
-        return doc.get('expiry_date') if doc else None
 
     # ✅ USER FUNCTIONS
 
@@ -151,36 +104,6 @@ class MongoDB:
         current_data = await self.get_fsub_channels()
         current_data.pop(str(channel_id), None)
         await self.set_fsub_channels(current_data)
-
-    # ✅ SHORTNER SETTINGS FUNCTIONS
-
-    async def set_shortner_settings(self, shortner_data: dict):
-        """Store shortner settings to database for persistence across bot restarts"""
-        await self.user_data.update_one(
-            {"_id": "shortner_settings"},
-            {"$set": {"settings": shortner_data}},
-            upsert=True
-        )
-
-    async def get_shortner_settings(self) -> dict:
-        """Get shortner settings from database"""
-        data = await self.user_data.find_one({"_id": "shortner_settings"})
-        return data.get("settings", {}) if data else {}
-
-    async def update_shortner_setting(self, key: str, value: str):
-        """Update a single shortner setting"""
-        current_data = await self.get_shortner_settings()
-        current_data[key] = value
-        await self.set_shortner_settings(current_data)
-
-    async def get_shortner_status(self) -> bool:
-        """Get shortner on/off status"""
-        settings = await self.get_shortner_settings()
-        return settings.get('enabled', True)  # Default is enabled
-
-    async def set_shortner_status(self, enabled: bool):
-        """Set shortner on/off status"""
-        await self.update_shortner_setting('enabled', enabled)
 
     # ✅ FSUB STATUS COLLECTION FUNCTIONS
 
@@ -373,13 +296,9 @@ class MongoDB:
             # Check if user is banned
             is_banned = await self.is_banned(user_id)
             
-            # Check if user is premium
-            is_premium = await self.is_pro(user_id)
-            
             return {
                 "user_id": user_id,
                 "is_banned": is_banned,
-                "is_premium": is_premium,
                 "fsub_statuses": fsub_statuses,
                 "join_request_history": join_requests,
                 "total_channels_joined": len([s for s in fsub_statuses.values() if s == "joined"]),
@@ -725,19 +644,16 @@ class MongoDB:
             bot_settings = await self.get_bot_settings()
             messages = await self.get_messages_settings()
             admins = await self.get_admins_list()
-            shortner_settings = await self.get_shortner_settings()
             
             return {
                 "bot_settings": bot_settings,
                 "messages": messages,
-                "admins": admins,
-                "shortner_settings": shortner_settings
+                "admins": admins
             }
         except Exception as e:
             print(f"Error loading all settings: {e}")
             return {
                 "bot_settings": {},
                 "messages": {},
-                "admins": [],
-                "shortner_settings": {}
+                "admins": []
             }
